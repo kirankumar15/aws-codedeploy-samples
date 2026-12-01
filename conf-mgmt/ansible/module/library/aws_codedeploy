@@ -2,7 +2,6 @@
 
 import sys
 import os
-import urlparse
 import shutil
 from subprocess import Popen
 from subprocess import PIPE
@@ -23,23 +22,28 @@ options:
      required: true
 '''
 
-try:
-    import boto
-    from boto.s3.connection import Location
-    from boto.utils import get_instance_metadata
-except ImportError:
-    print "failed=True msg='boto required for this module'"
-    sys.exit(1)
+IMDS_TOKEN_URL = 'http://169.254.169.254/latest/api/token'
+IMDS_INSTANCE_ID_URL = 'http://169.254.169.254/latest/meta-data/instance-id'
 
-# Determine if we're running on an EC2 instance
-def on_ec2():
+# Determine if we're running on an EC2 instance (IMDSv2)
+def on_ec2(module):
     try:
-        instance_metadata = boto.utils.get_instance_metadata(timeout=2, num_retries=2)
-        if 'instance-id' in instance_metadata.keys() and len(instance_metadata['instance-id']) > 0:
-            return True
-        else:
+        resp, info = fetch_url(module, IMDS_TOKEN_URL, method='PUT',
+                               headers={'X-aws-ec2-metadata-token-ttl-seconds': '60'},
+                               use_proxy=False, timeout=2)
+        if info['status'] != 200:
             return False
-    except:
+        token = resp.read()
+        if isinstance(token, bytes):
+            token = token.decode('utf-8')
+
+        resp, info = fetch_url(module, IMDS_INSTANCE_ID_URL,
+                               headers={'X-aws-ec2-metadata-token': token},
+                               use_proxy=False, timeout=2)
+        if info['status'] != 200:
+            return False
+        return len(resp.read()) > 0
+    except Exception:
         return False
 
 # Determine what kind of instance
@@ -52,7 +56,7 @@ def os_type():
     except:
         release = str(Popen(['cat', '/etc/system-release'], stdout=PIPE).communicate())
 
-    if 'AmazonAMI' in release or 'Amazon Linux AMI' in release:
+    if 'AmazonAMI' in release or 'Amazon Linux' in release:
         return 'amzn'
     elif 'Debian' in release or 'Ubuntu' in release:
         return 'deb'
@@ -81,7 +85,7 @@ def get_package(module, pkg_type):
     try:
         f = open(dest, 'wb')
         shutil.copyfileobj(body, f)
-    except Exception, e:
+    except Exception as e:
         module.fail_json(msg="failed to write agent package to disk: %s" % str(e))
 
     return dest
@@ -104,7 +108,7 @@ def main():
         )
     )
 
-    if not on_ec2():
+    if not on_ec2(module):
         module.fail_json(msg="must install the AWS CodeDeploy on an EC2 instance")
 
     try:
@@ -119,7 +123,7 @@ def main():
 
         pkg = get_package(module, pkg_type)
         install_pacakge(pkg, pkg_type)
-    except Exception, e:
+    except Exception as e:
         module.fail_json(msg=str(e))
 
     module.exit_json(installed=True)
