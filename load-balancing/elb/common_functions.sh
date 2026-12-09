@@ -43,12 +43,21 @@ FLAGFILE="/tmp/asg_codedeploy_flags-$DEPLOYMENT_GROUP_ID-$DEPLOYMENT_ID"
 # Handle ASG processes
 HANDLE_PROCS=false
 
+# Usage: get_imds_token
+#
+#   Writes to STDOUT an IMDSv2 session token for the local instance, valid for 6 hours.
+get_imds_token() {
+    curl -s -X PUT http://169.254.169.254/latest/api/token \
+        -H "X-aws-ec2-metadata-token-ttl-seconds: 21600"
+}
+
 # Usage: get_instance_region
 #
 #   Writes to STDOUT the AWS region as known by the local instance.
 get_instance_region() {
     if [ -z "$AWS_REGION" ]; then
-        AWS_REGION=$(curl -s http://169.254.169.254/latest/dynamic/instance-identity/document \
+        AWS_REGION=$(curl -s -H "X-aws-ec2-metadata-token: $(get_imds_token)" \
+            http://169.254.169.254/latest/dynamic/instance-identity/document \
             | grep -i region \
             | awk -F\" '{print $4}')
     fi
@@ -651,6 +660,7 @@ error_exit() {
 #   Writes to STDOUT the EC2 instance ID for the local instance. Returns non-zero if the local
 #   instance metadata URL is inaccessible.
 get_instance_id() {
-    curl -s http://169.254.169.254/latest/meta-data/instance-id
+    curl -s -H "X-aws-ec2-metadata-token: $(get_imds_token)" \
+        http://169.254.169.254/latest/meta-data/instance-id
     return $?
 }
